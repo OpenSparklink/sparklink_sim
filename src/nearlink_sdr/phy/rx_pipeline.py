@@ -97,7 +97,8 @@ def payload_coded_length(n_info_bits: int, cfg: TxConfig) -> int:
 
 def decode_payload(scrambled_bits: np.ndarray, cfg: TxConfig,
                    n_info_bits: int, *, llr: np.ndarray | None = None,
-                   details: bool = False) -> tuple[np.ndarray, bool] | PayloadChecks:
+                   details: bool = False, polar_list_size: int = 1,
+                   polar_crc_aided: bool = False) -> tuple[np.ndarray, bool] | PayloadChecks:
     """载荷解码: 解扰 → [Polar 解码] → CRC 校验。
 
     :param scrambled_bits: 加扰后的载荷比特 (txPyLdW)。
@@ -105,13 +106,22 @@ def decode_payload(scrambled_bits: np.ndarray, cfg: TxConfig,
     :param n_info_bits: 原始信息比特数 (data_bytes * 8, 不含 CRC)。
     :param llr: 可选加扰域真实符号 LLR（正值为0）；省略时保留理想仿真的硬判决接口。
     :param details: 分别返回整帧 CRC 及逐逻辑码块 CRC。
+    :param polar_list_size: 1 复用现有 SC，2/4/8 使用浮点 min-sum 列表。
+    :param polar_crc_aided: 在当前 CRC 覆盖位收齐后才用 CRC 选择列表候选。
     :returns: 默认返回 (data_bits, crc_ok)，CRC 通过要求所有适用校验成功。
     """
-    result = _decode_payload(scrambled_bits, cfg, n_info_bits, llr)
+    if (type(polar_list_size) is not int or polar_list_size not in (1, 2, 4, 8)
+            or type(polar_crc_aided) is not bool):
+        raise ValueError("Need Polar list size 1, 2, 4 or 8 and explicit CRC-aided boolean")
+    if polar_list_size > 1 and not cfg.is_uncoded and llr is None:
+        raise ValueError("Polar list decoding requires soft payload LLR")
+    result = _decode_payload(
+        scrambled_bits, cfg, n_info_bits, llr, polar_list_size, polar_crc_aided,
+    )
     return result if details else (result.data_bits, result.passed)
 
 
-def _decode_payload(scrambled_bits, cfg, n_info_bits, llr):
+def _decode_payload(scrambled_bits, cfg, n_info_bits, llr, list_size, crc_aided):
     if (not isinstance(n_info_bits, int) or isinstance(n_info_bits, bool)
             or not 0 <= n_info_bits <= 2047 * 8):
         raise ValueError("Payload information length must be an integer in [0,16376]")
@@ -146,16 +156,15 @@ def _decode_payload(scrambled_bits, cfg, n_info_bits, llr):
             segments = segment_without_crc(np.zeros(b_len, dtype=int), cfg.rate_str,
                                            crc_len=cfg.crc_len)
             dimensions = ((n, len(info)) for n, info in segments)
-        pos = 0
-        info_blocks: list[np.ndarray] = []
-        for n_code, k in dimensions:
-            block = coded[pos: pos + n_code]
-            # Compatibility fallback is explicitly hard; strict coded RX supplies soft LLR.
-            block_llr = ((1.0 - 2.0 * block.astype(np.float64)) * 10.0
-                         if soft is None else soft[pos:pos+n_code])
-            dec = get_polar_decoder(n_code, k)
-            info_blocks.append(dec.decode(block_llr))
-            pos += n_code
+        words = _payload_words(dimensions, coded, soft)
+        if list_size > 1:
+            from nearlink_sdr.phy.payload_list import polar_payload_candidates
+
+            ranked = polar_payload_candidates(words, plan, cfg, list_size, crc_aided)
+            if crc_aided:
+                return next((path for path in ranked if path.passed), ranked[0])
+            return ranked[0]
+        info_blocks = [get_polar_decoder(n, k).decode(word) for word, n, k in words]
 
         if plan:
             # 合并物理子码字，再扔掉逻辑块前导填充并校验该块。
@@ -175,6 +184,17 @@ def _decode_payload(scrambled_bits, cfg, n_info_bits, llr):
     ok = crc_check(data_with_crc, cfg.crc_poly, cfg.crc_len, seed=cfg.crc_seed)
     data = data_with_crc[: -cfg.crc_len]
     return PayloadChecks(data, bool(ok), tuple(block_crcs))
+
+
+def _payload_words(dimensions, coded, soft):
+    """Pass the same consecutive, descrambled LLRs to every Polar mode."""
+    pos = 0
+    for n, k in dimensions:
+        end = pos + n
+        word = ((1. - 2. * coded[pos:end].astype(np.float64)) * 10.
+                if soft is None else soft[pos:end])
+        yield word, n, k
+        pos = end
 
 
 def decode_head(scrambled_bits: np.ndarray, cfg: TxConfig) -> tuple[np.ndarray, bool]:

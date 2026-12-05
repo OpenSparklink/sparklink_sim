@@ -41,6 +41,8 @@ class PSKReceiveProfile:
     llr_method: str = "maxlog"
     length_contract: str = "standard"
     head_backend: str = "reference"
+    polar_list_size: int = 1
+    polar_crc_aided: bool = False
 
     def __post_init__(self):
         try:
@@ -50,6 +52,10 @@ class PSKReceiveProfile:
         if len(allowed) > 13 or any(type(mcs) is not int or not 0 <= mcs <= 12 for mcs in allowed):
             raise ValueError("Permitted MCS must contain at most13 ordinary indices0..12")
         object.__setattr__(self, "allowed_mcs", allowed)
+        if (type(self.polar_list_size) is not int or self.polar_list_size not in (1, 2, 4, 8)
+                or type(self.polar_crc_aided) is not bool
+                or (self.polar_list_size > 1 and not self.soft_payload)):
+            raise ValueError("Need a valid Polar list size and soft-payload mode")
         cfg = replace(self.config)
         if (not isinstance(self.soft_payload, bool) or self.llr_method not in ("maxlog", "logmap")
                 or (self.noise_variance is not None and (
@@ -312,7 +318,11 @@ def _decode_psk_payload(y, profile, header, *, carrier_method="coherent",
                                             variance_source=source, llr_bound=64.)
         else:
             row["soft_information"] = dict(method="legacy hard +/-10")
-    checked = decode_payload(bits, cfg, row["payload_length_bytes"] * 8, llr=llr, details=True)
+    options = ({} if llr is None or profile.polar_list_size == 1 else
+               dict(polar_list_size=profile.polar_list_size,
+                    polar_crc_aided=profile.polar_crc_aided))
+    checked = decode_payload(bits, cfg, row["payload_length_bytes"] * 8, llr=llr, details=True,
+                             **options)
     pilot_mask = np.ones(len(data), dtype=bool)
     pilot_mask[positions] = False
     pilots = np.flatnonzero(pilot_mask)
