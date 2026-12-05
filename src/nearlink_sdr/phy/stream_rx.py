@@ -9,6 +9,7 @@ from dataclasses import replace
 
 import numpy as np
 
+from nearlink_sdr.phy.dc_blocker import CausalDCBlocker, DCBlockerConfig
 from nearlink_sdr.phy.psk import rrc_filter
 from nearlink_sdr.phy.psk_fields import psk_field_layout
 from nearlink_sdr.phy.psk_sync import PSKCaptureConfig, _RustIntegerScreen, search_psk_sync
@@ -69,10 +70,14 @@ class PSKStreamReceiver:
                  rrc_backend: str = 'reference', carrier_weight_kappa: int | None = None,
                  carrier_weight_fixed: bool = False, sync_candidate_count: int = 1,
                  sync_coherent_threshold: float | None = None,
-                 sync_coherent_fixed_nco: bool = False):
+                 sync_coherent_fixed_nco: bool = False,
+                 dc_blocker: DCBlockerConfig | None = None):
         if not isinstance(profile, PSKReceiveProfile):
             raise ValueError("Explicit PSKReceiveProfile required")
         self.profile = replace(profile, config=replace(profile.config))
+        if dc_blocker is not None and quiet_batching:
+            raise ValueError("DC blocker requires quiet_batching=False for continuous updates")
+        self.dc_blocker = None if dc_blocker is None else CausalDCBlocker(dc_blocker)
         self.tone_notch = None
         if tone_notch is not None:
             from nearlink_sdr.phy.tone_notch import CausalToneNotch, ToneNotchConfig
@@ -243,6 +248,10 @@ class PSKStreamReceiver:
         if (q.ndim != 1 or not window <= len(q) <= 2**22 or len(q) < 65
                 or not np.isfinite(q).all()):
             raise ValueError("Need finite quiet calibration of65..2**22 samples fitting energy window")
+        if self.dc_blocker is not None:
+            # Independent quiet calibration supplies the AC noise floor. It
+            # cannot seed the causal estimate or provide a known packet edge.
+            q = q-np.mean(q, dtype=np.complex128)
         self._box = np.ones(window)/window
         warmup = max(len(self.h)-1, window-1)
         retained = ((self.history_limit+warmup+self.quantum-1)//self.quantum)*self.quantum
@@ -545,6 +554,10 @@ class PSKStreamReceiver:
         self._materialize_quiet()
         if not np.isfinite(block).all():
             raise ValueError("Need finite IQ samples")
+        # The FIR flush inserts zeros after the actual ADC stream. Those
+        # zeros are neither observations of DC nor a reason to change state.
+        if self.dc_blocker is not None and self._processed < self.input_samples:
+            block = self.dc_blocker.advance(block)
         rrc_words = None
         if self._rrc_word_model is None:
             filtered, self._fir_state = _fir_block(self.h, block, self._fir_state)

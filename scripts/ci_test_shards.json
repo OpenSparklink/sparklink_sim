@@ -97,6 +97,7 @@
       "tests/test_timing_query_flow.py"
     ],
     "group5": [
+      "tests/test_dc_blocker.py",
       "tests/conformance/test_rf.py",
       "tests/test_captured_frame_model.py",
       "tests/test_carrier_weights.py",

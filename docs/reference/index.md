@@ -108,6 +108,7 @@ capture-transport
 coded-capture-replay
 polar-list-receive
 dc-capture-diagnosis
+dc-blocker-acceptance
 capture-fine-integration
 spline-power
 spline-geometry
@@ -193,6 +194,8 @@ psk-noise-recovery-results
 /apidocs/nearlink_sdr/nearlink_sdr.phy.control_length
 /apidocs/nearlink_sdr/nearlink_sdr.common.polar_list
 /apidocs/nearlink_sdr/nearlink_sdr.phy.payload_list
+/apidocs/nearlink_sdr/nearlink_sdr.phy.dc_blocker
+/apidocs/nearlink_sdr/nearlink_sdr.sim.dc_word_flow
 /apidocs/nearlink_sdr/nearlink_sdr.sim.header_geometry_flow
 /apidocs/nearlink_sdr/nearlink_sdr.sim.header_word_flow
 /apidocs/nearlink_sdr/nearlink_sdr.phy.psk_hard_word
