@@ -107,6 +107,7 @@ sync-carrier-initialization
 capture-transport
 coded-capture-replay
 polar-list-receive
+dc-capture-diagnosis
 capture-fine-integration
 spline-power
 spline-geometry
