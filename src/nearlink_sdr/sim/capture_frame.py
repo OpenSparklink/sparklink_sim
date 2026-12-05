@@ -43,8 +43,8 @@ class CapturedFrameReplay:
             or profile.control_format not in ("A2", "B1")
             or profile.mcs_from_lqi
             or profile.length_contract != "standard"
-            or profile.config.mcs_index not in (8, 12)
-            or not set(profile.allowed_mcs) <= {8, 12}
+            or profile.config.mcs_index not in (6, 8, 10, 12)
+            or not set(profile.allowed_mcs) <= {6, 8, 10, 12}
             or type(sample_limit) is not int
             or not 4 <= sample_limit <= 2**20
             or isinstance(coherent_threshold, (bool, np.bool_))
@@ -52,7 +52,9 @@ class CapturedFrameReplay:
             or not np.isfinite(coherent_threshold)
             or not 0 < coherent_threshold <= 1
         ):
-            raise ValueError("Need ordinary standard A2/B1,MCS8/12,SPS4/4Msym and bounded input")
+            raise ValueError(
+                "Need ordinary standard A2/B1, MCS6/8/10/12, SPS4/4Msym and bounded input"
+            )
         if (sink is not None and not callable(sink)) or (
             raw_observer is not None and not callable(raw_observer)
         ):

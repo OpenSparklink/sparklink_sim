@@ -119,7 +119,7 @@ def test_unmatched_transport_modes_fail_before_consuming_source():
 @pytest.mark.parametrize(
     "change",
     [
-        dict(allowed_mcs=(6,)),
+        dict(allowed_mcs=(5,)),
         dict(length_contract="legacy-b1-payload-length"),
     ],
 )

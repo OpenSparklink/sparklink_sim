@@ -105,6 +105,7 @@ sync-coherent-confirmation
 rx-failure-controls
 sync-carrier-initialization
 capture-transport
+coded-capture-replay
 capture-fine-integration
 spline-power
 spline-geometry
