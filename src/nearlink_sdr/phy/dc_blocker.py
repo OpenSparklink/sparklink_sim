@@ -16,10 +16,13 @@ class DCBlockerConfig:
 
     shift: int = 8
     fixed: bool = False
+    mode: str = "iir"
 
     def __post_init__(self):
         if type(self.shift) is not int or not 4 <= self.shift <= 10 or type(self.fixed) is not bool:
             raise ValueError("DC blocker requires shift4..10 and explicit fixed boolean")
+        if self.mode not in ("iir", "stable"):
+            raise ValueError("Need continuous IIR or stable DC latch")
 
 
 class CausalDCBlocker:
@@ -32,9 +35,11 @@ class CausalDCBlocker:
     signed 13-bit codes and are returned in normalized units to the software RX.
     """
 
+    _mode = "iir"
+
     def __init__(self, config: DCBlockerConfig):
-        if not isinstance(config, DCBlockerConfig):
-            raise ValueError("Need explicit DCBlockerConfig")
+        if not isinstance(config, DCBlockerConfig) or config.mode != self._mode:
+            raise ValueError("DCBlockerConfig mode does not match this estimator")
         self.config = config
         self.samples = self.clipped_components = 0
         self.mean = 0j

@@ -18,10 +18,12 @@ class DCWordFlow:
     clock_hz: int = 200_000_000
     input_hz: int = 16_000_000
     depth: int = 2
+    stable: bool = False
 
     def __post_init__(self):
         if (any(type(v) is not int for v in (self.clock_hz, self.input_hz, self.depth))
-                or not 0 < self.input_hz <= self.clock_hz or not 1 <= self.depth <= 8):
+                or not 0 < self.input_hz <= self.clock_hz or not 1 <= self.depth <= 8
+                or type(self.stable) is not bool):
             raise ValueError("Need a bounded DC calendar and positive rates")
 
     def estimate(self, shift=7):
@@ -35,14 +37,25 @@ class DCWordFlow:
         fifo_control_bits = 4*(self.depth-1).bit_length()+2*self.depth.bit_length()
         intermediate_bits = adc + adc + residual + tag + 3
         estimate_bits = 2*(12+shift)
+        if self.stable:
+            # I/Q block sums and prior sums, bias, unsigned power, AC floor,
+            # phase/release/valid, and wide registered comparator operands.
+            estimate_bits = 36 + 36 + 24 + 30 + 24 + 12 + 2*40+36
         return dict(
             arithmetic_per_sample={"adds": 4, "subtracts": 2,
-                                   "constant_shifts": 2, "multipliers": 0},
+                                   "constant_shifts": 0 if self.stable else 2,
+                                   "multipliers": 2 if self.stable else 0},
+            boundary_ops_upper=(dict(squares=2, adds=6, subtracts=4, absolute_values=4,
+                                     compares=10, constant_shifts=7) if self.stable else {}),
+            boundary_squares=2 if self.stable else 0,
+            square_lanes_reused=2 if self.stable else 0,
             estimate_bits=estimate_bits, fifo_bits=fifo_bits,
             fifo_control_bits=fifo_control_bits, registers_bits=intermediate_bits,
             modeled_storage_bits=(estimate_bits+fifo_bits+fifo_control_bits+intermediate_bits),
             fifo_ports_per_direction="one read and one write per edge",
-            ii_cycles=3, pipeline_cycles=3, adc_bits=12, residual_bits=13,
+            ii_cycles=3, pipeline_cycles=3,
+            boundary_pipeline_cycles=11 if self.stable else 3,
+            adc_bits=12, residual_bits=13,
             modeled_modules=("DC pipeline", "input FIFO", "output FIFO"),
             physical_mapping_verified=False,
         )
@@ -57,7 +70,7 @@ class DCWordFlow:
         ready = deque(sorted(stalls))
         incoming, outgoing = deque(), deque()
         pending = None
-        cycle = index = retired = lost = peak_in = peak_out = delay = 0
+        cycle = index = retired = lost = peak_in = peak_out = delay = issued = 0
         while index < count or incoming or outgoing or pending:
             while ready and cycle >= ready[0][1]:
                 ready.popleft()
@@ -74,7 +87,9 @@ class DCWordFlow:
                     sink(tag, cycle)
             if (pending is None and incoming and len(outgoing) < self.depth):
                 tag, captured = incoming.popleft()
-                pending = tag, captured, cycle+3
+                issued += 1
+                boundary = self.stable and issued % 64 == 0
+                pending = tag, captured, cycle+(11 if boundary else 3)
             if index < count and cycle*self.input_hz >= index*self.clock_hz:
                 if len(incoming) == self.depth:
                     lost += 1

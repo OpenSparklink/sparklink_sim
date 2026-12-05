@@ -14,11 +14,12 @@ from scripts.diagnose_dc_capture import profile_for, read_capture, sha
 
 from nearlink_sdr.phy import rx_pipeline
 from nearlink_sdr.phy.dc_blocker import CausalDCBlocker, DCBlockerConfig
+from nearlink_sdr.phy.dc_latch import StableDCBlocker
 from nearlink_sdr.phy.mac_interface import mac_result_from_events
 from nearlink_sdr.phy.stream_rx import PSKStreamReceiver
 
 ARMS = ("raw", "quiet", "rolling64", "rolling128",
-        "f5", "f6", "f7", "f8", "q5", "q6", "q7", "q8")
+        "f5", "f6", "f7", "f8", "q5", "q6", "q7", "q8", "stable", "stable12")
 
 
 def inputs_for(arm, x, quiet):
@@ -38,6 +39,8 @@ def evaluate(arm, profile, x, q, record, block):
     x,q = inputs_for(arm,x,q)
     config = DCBlockerConfig(int(arm[1:]), arm.startswith("q")) if arm[0] in "fq" and (
         arm != "quiet") else None
+    if arm in ("stable", "stable12"):
+        config = DCBlockerConfig(fixed=arm=="stable12", mode="stable")
     rx = PSKStreamReceiver(profile,q,dc_blocker=config,quiet_batching=config is None)
     llrs = []
     original = rx_pipeline.decode_payload
@@ -87,6 +90,9 @@ def evaluate(arm, profile, x, q, record, block):
                                                        clipped=rx.dc_blocker.clipped_components)
     if actual is not None:
         assert actual["samples"] == len(x)
+        if isinstance(rx.dc_blocker, StableDCBlocker):
+            actual.update(active_samples=rx.dc_blocker.active_samples,
+                          activations=rx.dc_blocker.activations,releases=rx.dc_blocker.releases)
     return dict(rows=rows,stats=rx.capture_stats,duration=elapsed,backend=rx.timing_backend,
                 filter=actual,memory=rx.peak_history_samples), trace
 
@@ -109,6 +115,32 @@ def numeric(x, shift):
     return dict(clipped_components=clip, same_ADC_peak_codes=errors[0],
                 analogue_peak_codes=errors[1], arithmetic_pass=errors[0]<=1.,
                 analogue_pass=errors[1]<=2. if clip==0 else None)
+
+
+def numeric_latch(x, quiet):
+    raw = np.rint(np.stack((x.real,x.imag))*2048)
+    clipping = int(np.count_nonzero((raw<-2048)|(raw>2047)))
+    raw = np.clip(raw,-2048,2047)
+    xq = (raw[0]+1j*raw[1])/2048
+    power = float(np.mean(abs(quiet-np.mean(quiet))**2))
+    results = []
+    for source in (xq,x):
+        exact = StableDCBlocker(DCBlockerConfig(fixed=True,mode="stable"),power)
+        reference = StableDCBlocker(DCBlockerConfig(mode="stable"),power)
+        bound = 0.
+        for i in range(0,len(x),4096):
+            df = (exact.advance(xq[i:i+4096])-reference.advance(source[i:i+4096]))*2048
+            bound = max(bound,float(np.max(abs(df.real),initial=0.)),
+                         float(np.max(abs(df.imag),initial=0.)))
+        results.append(dict(peak_codes=bound, exact_activations=exact.activations,
+                            float_activations=reference.activations,
+                            exact_active_samples=exact.active_samples,
+                            float_active_samples=reference.active_samples))
+    return dict(clipped_components=clipping, same_ADC_peak_codes=results[0]["peak_codes"],
+                analogue_peak_codes=results[1]["peak_codes"],
+                arithmetic_pass=results[0]["peak_codes"]<=1.,
+                analogue_pass=results[1]["peak_codes"]<=2. if clipping==0 else None,
+                decisions=results)
 
 
 def work(args):
@@ -136,6 +168,8 @@ def work(args):
         traces[arm]={k:sha(v.tobytes()) for k,v in trace.items()}
         if cross and arm.startswith("q") and arm!="quiet":
             num[arm]=numeric(x,int(arm[1:]))
+        if cross and arm=="stable12":
+            num[arm]=numeric_latch(x,q)
     return dict(id=record["spec"]["id"],input_sha256=record["iq_sha256"],
                 file=record["file"],samples=len(x),family=record["spec"]["family"],
                 truth=record["truth"],outputs=outputs,trajectories=traces,numeric=num)
