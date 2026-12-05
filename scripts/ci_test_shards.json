@@ -3,6 +3,7 @@
   "core_is_exact_complement": true,
   "groups": {
     "group1": [
+      "tests/test_initialized_captured_frame.py",
       "tests/test_carrier_prefix.py",
       "tests/test_carrier_weight_flow.py",
       "tests/test_crc.py",
